@@ -40,6 +40,13 @@ describe('accountHealth', () => {
     expect(accountHealth({ ...base, proxy_blocked: reason, disabled: true }, now).state).toBe('disabled')
     expect(isFrozen(accountHealth({ ...base, proxy_blocked: reason }, now))).toBe(false)
   })
+  it('用量满：排在禁用、暂停、代理之后，冷却之前；不冷却时按「已到用量上限」，且不算冻结（不能用解冻清掉）', () => {
+    expect(accountHealth({ ...base, quota_exhausted: true }, now)).toEqual({ state: 'quota', coolEnd: null, kind: '已到用量上限' })
+    expect(accountHealth({ ...base, quota_exhausted: true, paused: true }, now).state).toBe('paused')
+    expect(accountHealth({ ...base, quota_exhausted: true, proxy_blocked: '等代理：x' }, now).state).toBe('blocked')
+    expect(accountHealth({ ...base, quota_exhausted: true, disabled: true }, now).state).toBe('disabled')
+    expect(isFrozen(accountHealth({ ...base, quota_exhausted: true }, now))).toBe(false)
+  })
   it('代理拦截原因归成短说明（文案同 internal/proxies 的 gateLocked）', () => {
     expect(blockedLabel('没绑代理（开着「只许走号的代理」）')).toBe('没绑代理')
     expect(blockedLabel('等代理：池「国内」里没有可用的空位')).toBe('等代理')

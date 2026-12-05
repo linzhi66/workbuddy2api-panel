@@ -197,10 +197,10 @@ func TestCountsDetailedForRealm(t *testing.T) {
 		t.Errorf("CountsDetailed = %d/%d/%d/%d/%d，应为 6/3/1/2/1",
 			total, healthy, cooling, disabled, inFlightFull)
 	}
-	total, healthy, cooling, disabled, paused, blocked, inFlightFull := p.CountsDetailedWithPaused()
-	if total != 6 || healthy != 3 || cooling != 1 || disabled != 1 || paused != 1 || blocked != 0 || inFlightFull != 1 {
-		t.Errorf("CountsDetailedWithPaused = %d/%d/%d/%d/%d/%d/%d，应为 6/3/1/1/1/0/1",
-			total, healthy, cooling, disabled, paused, blocked, inFlightFull)
+	total, healthy, cooling, disabled, paused, blocked, quota, inFlightFull := p.CountsDetailedWithPaused()
+	if total != 6 || healthy != 3 || cooling != 1 || disabled != 1 || paused != 1 || blocked != 0 || quota != 0 || inFlightFull != 1 {
+		t.Errorf("CountsDetailedWithPaused = %d/%d/%d/%d/%d/%d/%d/%d，应为 6/3/1/1/1/0/0/1",
+			total, healthy, cooling, disabled, paused, blocked, quota, inFlightFull)
 	}
 
 	total, healthy, cooling, disabled, inFlightFull = p.CountsDetailedForRealm("cn")
@@ -439,18 +439,18 @@ func TestHealthyBranches(t *testing.T) {
 func TestModelExemptBranches(t *testing.T) {
 	now := time.Now()
 	e := &entry{}
-	if e.modelExempt() {
+	if e.modelExempt(time.Now()) {
 		t.Error("空表不应豁免")
 	}
 	e.modelCooldowns = map[string]modelCooldown{
 		"audit": {Until: now.Add(time.Hour), AuditOnly: true},
 		"zero":  {},
 	}
-	if e.modelExempt() {
+	if e.modelExempt(time.Now()) {
 		t.Error("审计/零截止条目不应豁免")
 	}
 	e.modelCooldowns["real"] = modelCooldown{Until: now.Add(time.Hour)}
-	if !e.modelExempt() {
+	if !e.modelExempt(time.Now()) {
 		t.Error("有效 6004 条目应豁免")
 	}
 	for _, mut := range []func(){
@@ -461,7 +461,7 @@ func TestModelExemptBranches(t *testing.T) {
 		func() { e.degradeUntil = time.Time{}; e.breakerUntil = now.Add(time.Hour) },
 	} {
 		mut()
-		if e.modelExempt() {
+		if e.modelExempt(time.Now()) {
 			t.Errorf("惩罚态不应豁免: %+v", e)
 		}
 	}

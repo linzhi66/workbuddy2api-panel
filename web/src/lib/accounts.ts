@@ -8,11 +8,12 @@ import type { Account, LivenessResult, Model, Overview, RateLimitedModel } from 
 
 /**
  * paused = 暂停选号：不参与选号，但签到 / 活跃上报 / 保活 / 刷新余额照常；
- * blocked = 被代理池拦着（代理不通或到期、在等代理、开着「只许走号的代理」却没绑）：不接请求、不跑定时任务
+ * blocked = 被代理池拦着（代理不通或到期、在等代理、开着「只许走号的代理」却没绑）：不接请求、不跑定时任务；
+ * quota = 已到每天或总用量上限：不参与选号，次日北京时间 00:00（每天上限）或调高上限后恢复
  */
-export type AccountState = 'ok' | 'cooling' | 'paused' | 'blocked' | 'disabled'
-/** 与后端总览计数同口径：禁用优先，其次暂停选号（暂停中的号哪怕在冷却也算暂停），再次被代理拦着，再次冷却 */
-export type StatusFilter = 'all' | 'ok' | 'cooling' | 'paused' | 'blocked' | 'disabled'
+export type AccountState = 'ok' | 'cooling' | 'paused' | 'blocked' | 'quota' | 'disabled'
+/** 与后端总览计数同口径：禁用优先，其次暂停选号（暂停中的号哪怕在冷却也算暂停），再次被代理拦着，再次用量满，再次冷却 */
+export type StatusFilter = 'all' | 'ok' | 'cooling' | 'paused' | 'blocked' | 'quota' | 'disabled'
 
 export interface Health {
   state: AccountState
@@ -47,15 +48,22 @@ export function accountHealth(a: Account, fetchedAt: number): Health {
   const breaker = timeMs(a.breaker_until) ?? 0
   const degrade = timeMs(a.degrade_until) ?? 0
   const end = Math.max(soft, breaker, degrade)
-  if (end <= fetchedAt) {
-    if (a.paused) return { state: 'paused', coolEnd: null, kind: '已暂停选号', proxy }
-    return proxy ? { state: 'blocked', coolEnd: null, kind: proxy, proxy } : { state: 'ok', coolEnd: null, kind: '可用' }
-  }
-  const kind = breaker > Math.max(soft, degrade) ? '熔断'
+  const cooling = end > fetchedAt
+  // 口径与后端 countsDetailedForRealm 一致：禁用 > 暂停 > 被代理拦着 > 用量满 > 冷却。
+  // 用量满先于冷却展示，因为它的处置是调高上限或等次日 00:00，而不是解冻。
+  if (a.paused) return { state: 'paused', coolEnd: cooling ? end : null, kind: cooling ? healthKind(a, soft, breaker, degrade) : '已暂停选号', proxy }
+  if (proxy) return { state: 'blocked', coolEnd: cooling ? end : null, kind: cooling ? healthKind(a, soft, breaker, degrade) : proxy, proxy }
+  if (a.quota_exhausted) return { state: 'quota', coolEnd: null, kind: '已到用量上限' }
+  if (!cooling) return { state: 'ok', coolEnd: null, kind: '可用' }
+  return { state: 'cooling', coolEnd: end, kind: healthKind(a, soft, breaker, degrade) }
+}
+
+/** 冷却类型文案：熔断 > 连败降权 > 积分冷却 / 风控暂停 / 限流冷却 */
+function healthKind(a: Account, soft: number, breaker: number, degrade: number): string {
+  return breaker > Math.max(soft, degrade) ? '熔断'
     : degrade > soft ? '连败降权'
     : a.cool_kind === 'hard_credit' ? '积分冷却'
     : a.cool_kind === 'restriction_wave' ? '风控暂停' : '限流冷却'
-  return { state: a.paused ? 'paused' : proxy ? 'blocked' : 'cooling', coolEnd: end, kind, proxy }
 }
 
 /** 禁用或冷却中：操作按钮给「解冻」（解冻是全清，会一并解除暂停选号） */

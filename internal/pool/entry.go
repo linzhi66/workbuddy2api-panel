@@ -131,6 +131,13 @@ type Status struct {
 	InFlight     int       `json:"in_flight"`
 	BreakerFails int       `json:"breaker_fails"`
 	BreakerUntil time.Time `json:"breaker_until,omitempty"`
+	// DailyLimit / TotalLimit 运维给这个号设的用量上限（百万 token，0 = 不限）。
+	// DailyUsed 是今天（北京时间）已用的 token；QuotaExhausted 表示已达任一条上限、
+	// 此刻不参与选号（见 entry.quotaExhausted）。累计用量直接看 TokenUsage.TotalTokens。
+	DailyLimit     float64 `json:"daily_limit,omitempty"`
+	TotalLimit     float64 `json:"total_limit,omitempty"`
+	DailyUsed      int64   `json:"daily_used"`
+	QuotaExhausted bool    `json:"quota_exhausted,omitempty"`
 }
 
 // ModelCostStatus 单个 (账号, 模型) 的成本台账行（P1-anti-monopoly 可观测性）。
@@ -285,6 +292,14 @@ type entry struct {
 	rpm rpmCounter
 	// tpm 最近 60 秒累计消耗的 token 样本（每号每分钟 Token 上限，见 tpm.go），运行态，不持久化。
 	tpm tpmCounter
+	// dailyLimit / totalLimit 运维设的用量上限（token 数，0 = 不限，见 quota.go）。持久化。
+	dailyLimit int64
+	totalLimit int64
+	// dayTokens 今天（北京时间，见 cstDay）已用的 token；dayKey 是它归属的日期
+	//（"2006-01-02"）。两者一起持久化：跨重启不丢当日进度，日切后读侧按 dayKey
+	// 判定为 0、写侧（RecordTokenUsage）重新起算。与 lastCheckinDay 同口径。
+	dayTokens int64
+	dayKey    string
 }
 
 // modelCostOf 返回该账号在指定 model 上的有效成本观测；无观测或观测过期返回 ok=false。
@@ -314,6 +329,10 @@ func (e *entry) healthy(now time.Time) bool {
 	if e.excluded() {
 		return false
 	}
+	if e.quotaExhausted(now) {
+		// 用量上限已到（每天或总量）：与冷却同口径退出选号，次日 00:00 或调高上限后自动回池。
+		return false
+	}
 	if !e.until.IsZero() && now.Before(e.until) {
 		return false
 	}
@@ -331,8 +350,12 @@ func (e *entry) healthy(now time.Time) bool {
 // 此形态下账号仅对限流中的模型不可用，对其他模型仍可选（issue #31）。
 // healthyForModel 与 ServableNow 共用本谓词，保证 chat 选号与探活口径一致。
 // 调用方负责 now 与冷却有效性的判断（本方法只看形态，不看冷却是否已过期）。
-func (e *entry) modelExempt() bool {
+func (e *entry) modelExempt(now time.Time) bool {
 	if e.excluded() || !e.until.IsZero() || !e.degradeUntil.IsZero() || !e.breakerUntil.IsZero() {
+		return false
+	}
+	if e.quotaExhausted(now) {
+		// 用量满的号对任何模型都不该算「能服务」，否则 ServableNow 会误报可服务。
 		return false
 	}
 	for _, mc := range e.modelCooldowns {
@@ -519,6 +542,13 @@ type stateAccount struct {
 	// 重新付学费探测。落盘/恢复均按 modelCostTTL 惰性过滤（6h 外不写不恢复——
 	// 陈旧价格不复活）；恢复侧剔除非法值（负 per1k/零 LastSeen 的结构破损条目）。
 	ModelCosts map[string]stateModelCost `json:"model_costs,omitempty"`
+	// DailyLimit / TotalLimit 运维设的用量上限（token 数，0 = 不限，见 quota.go）。
+	// DailyTokens / DailyDay 是当天（北京时间）已用的 token 及其归属日期；日期不是
+	// 「今天」时读侧视为 0，所以旧文件里残留的昨日进度不影响判定。
+	DailyLimit  int64  `json:"daily_limit,omitempty"`
+	TotalLimit  int64  `json:"total_limit,omitempty"`
+	DailyTokens int64  `json:"daily_tokens,omitempty"`
+	DailyDay    string `json:"daily_day,omitempty"`
 }
 
 // stateModelCooldown 单个 (账号, 模型) 的模型级独立冷却持久化记录，与运行态

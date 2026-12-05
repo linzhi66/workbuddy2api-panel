@@ -240,6 +240,7 @@ func (p *Panel) routes() {
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/blocked_models", p.withAuth(p.accountBlockedModels))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/groups", p.withAuth(p.accountGroups))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/priority", p.withAuth(p.accountPriority))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/quota", p.withAuth(p.accountQuota))
 	p.mux.HandleFunc("GET /panel/api/groups", p.withAuth(p.groupsList))
 	p.mux.HandleFunc("POST /panel/api/groups", p.withAuth(p.groupCreate))
 	p.mux.HandleFunc("POST /panel/api/groups/{id}", p.withAuth(p.groupUpdate))
@@ -340,7 +341,7 @@ func (p *Panel) expiringSoonWindow() time.Duration {
 func (p *Panel) overview(w http.ResponseWriter, r *http.Request) {
 	// 用 WithPaused 而不是 CountsDetailed：后者把暂停号并进 disabled（/status 的
 	// 「不可用」口径），而概况卡片要分开展示（issue #125）；被代理池拦着的号也单独计（proxy_blocked）。
-	total, healthy, cooling, disabled, paused, proxyBlocked, inFlightFull := p.cfg.Pool.CountsDetailedWithPaused()
+	total, healthy, cooling, disabled, paused, proxyBlocked, quota, inFlightFull := p.cfg.Pool.CountsDetailedWithPaused()
 	sticky := 0
 	if p.cfg.StickyCount != nil {
 		sticky = p.cfg.StickyCount()
@@ -357,6 +358,7 @@ func (p *Panel) overview(w http.ResponseWriter, r *http.Request) {
 		"disabled":        disabled,
 		"paused":          paused,
 		"proxy_blocked":   proxyBlocked,
+		"quota_exhausted": quota,
 		"in_flight_full":  inFlightFull,
 		"accounts":        p.cfg.Pool.List(),
 		// model_locks 模型级限流全清单（哪些模型不能用、锁了几个号、还要锁多久）：

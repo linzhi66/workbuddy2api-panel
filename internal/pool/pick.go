@@ -324,6 +324,9 @@ func (p *Pool) pickEarliestExpiryLocked(tried map[string]bool, now time.Time, re
 		if e.excluded() {
 			continue // 禁用/暂停选号的账号永不参与兜底
 		}
+		if e.quotaExhausted(now) {
+			continue // 用量上限已到：不是冷却，等次日 00:00 或调高上限，捞回来也只会白打
+		}
 		if e.coolKind == CoolHard && !e.until.IsZero() && now.Before(e.until) {
 			continue // 余额耗尽号（处于有效 hard 冷却期）不参与兜底：等签到恢复，调了必 402
 		}

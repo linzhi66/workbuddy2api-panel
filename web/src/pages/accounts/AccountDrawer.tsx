@@ -7,7 +7,7 @@
 // 账号备注、分组、优先级、不接的模型也在这里改（存在网关的号池状态里，备注各页的账号名都优先用它）。
 import { useState, type ReactNode } from 'react'
 import {
-  Button, Checkbox, CheckboxGroup, Chip, Description, Drawer, FieldError, Input, Label, Separator, Surface, Tag, TagGroup, TextField, toast, useMediaQuery,
+  Button, Checkbox, CheckboxGroup, Chip, Description, Drawer, FieldError, Input, Label, NumberField, Separator, Surface, Tag, TagGroup, TextField, toast, useMediaQuery,
 } from '@heroui/react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { activeRateLimits, creditsText, livenessSummary, NOTE_MAX, rateLimitInfo, type Health } from '../../lib/accounts'
@@ -198,6 +198,55 @@ function PriorityEditor({ a }: { a: Account }) {
   )
 }
 
+/** 用量上限：每天 / 总量（百万 token，0 = 不限），改完点保存。
+ *  每天上限按北京时间 00:00 重置；总量上限按这个号的累计 token 计。到上限的号不参与选号。 */
+function QuotaEditor({ a }: { a: Account }) {
+  const patch = usePatchAccount(a.uid)
+  const [daily, setDaily] = useState(a.daily_limit ?? 0)
+  const [total, setTotal] = useState(a.total_limit ?? 0)
+  const save = useMutation({
+    mutationFn: () => post<{ daily_limit: number; total_limit: number }>(acct(a.uid, 'quota'), { daily_limit: daily, total_limit: total }),
+    onSuccess: (d) => {
+      patch({ daily_limit: d.daily_limit, total_limit: d.total_limit })
+      toast.success('用量上限已保存')
+    },
+    onError: (e) => toastError(e),
+  })
+  const dirty = daily !== (a.daily_limit ?? 0) || total !== (a.total_limit ?? 0)
+  return (
+    <div className="flex flex-col gap-3">
+      <QuotaField label="每天上限" value={daily} onChange={setDaily} />
+      <QuotaField label="总量上限" value={total} onChange={setTotal} />
+      <div className="flex items-center justify-between gap-2">
+        <Description>0 = 不限。到上限的号不参与选号；每天上限按北京时间 00:00 重置。</Description>
+        <Button size="sm" variant="secondary" className="shrink-0" isDisabled={!dirty} isPending={save.isPending} onPress={() => save.mutate()}>
+          保存
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** 单个用量上限输入：百万 token，最多 3 位小数，最小 0。 */
+function QuotaField({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
+  return (
+    <NumberField
+      value={value}
+      onChange={(v) => onChange(Number.isNaN(v) || v < 0 ? 0 : Math.round(v * 1000) / 1000)}
+      minValue={0}
+      step={0.5}
+      formatOptions={{ maximumFractionDigits: 3 }}
+    >
+      <Label>{label}（百万 token）</Label>
+      <NumberField.Group>
+        <NumberField.DecrementButton />
+        <NumberField.Input />
+        <NumberField.IncrementButton />
+      </NumberField.Group>
+    </NumberField>
+  )
+}
+
 function Body({ a, health, proxy, now, busy, run, onBind }: {
   a: Account
   health: Health
@@ -230,6 +279,7 @@ function Body({ a, health, proxy, now, busy, run, onBind }: {
 
         <Section title="状态">
           <Row label="当前"><HealthChip health={health} now={now} /></Row>
+          {a.quota_exhausted && <Row label="用量上限"><span className="text-warning">已到上限，暂不参与选号</span></Row>}
           {a.paused && <Row label="暂停选号">{a.enterprise ? '不参与选号，保活 / 刷新额度照常' : '不参与选号，签到 / 活跃上报 / 保活 / 刷新余额照常'}</Row>}
           {health.coolEnd != null && <Row label="恢复时间">{dateTime(health.coolEnd)}</Row>}
           {a.reason && <Row label={a.disabled ? '禁用原因' : '原因'}><span className="break-all">{a.reason}</span></Row>}
@@ -270,6 +320,11 @@ function Body({ a, health, proxy, now, busy, run, onBind }: {
             <GroupsEditor a={a} />
             <PriorityEditor key={a.uid} a={a} />
           </div>
+        </Section>
+
+        <Separator />
+        <Section title="用量上限">
+          <QuotaEditor key={a.uid} a={a} />
         </Section>
 
         <Separator />

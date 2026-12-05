@@ -35,6 +35,14 @@ import { useAccountActions } from './useAccountActions'
 
 const VIEWS = ['cards', 'table'] as const
 
+// 统计卡在宽屏一行放下的网格模板：按状态栏数量给不同的列数（末两列是积分合计、粘性会话，按内容定宽）。
+const tileGrid: Record<number, string> = {
+  5: 'xl:grid-cols-[repeat(5,minmax(0,1fr))_auto_auto]',
+  6: 'xl:grid-cols-[repeat(6,minmax(0,1fr))_auto_auto]',
+  7: 'xl:grid-cols-[repeat(7,minmax(0,1fr))_auto_auto]',
+  8: 'xl:grid-cols-[repeat(8,minmax(0,1fr))_auto_auto]',
+}
+
 const BATCH: { path: string; label: string; done: string }[] = [
   { path: 'checkin_all', label: '全部签到', done: '全部签到已开始' },
   { path: 'travel_all', label: '旅行巡检', done: '旅行巡检已开始（含领养链路）' },
@@ -105,6 +113,8 @@ export function WorkBuddyAccounts({ data, fetchedAt, workBuddyOnly }: {
   ]
   // 被代理池拦着的号（等代理、代理不通或到期、没绑代理）：不算冷却，单独一栏
   if (proxiesInUse || data.proxy_blocked) tiles.push({ id: 'blocked', label: '因代理暂停', value: data.proxy_blocked ?? 0, color: 'text-warning' })
+  // 已到用量上限的号（设了每天 / 总量上限且用满）：不算冷却，单独一栏
+  if (data.quota_exhausted) tiles.push({ id: 'quota', label: '已到用量上限', value: data.quota_exhausted, color: 'text-warning' })
   // 企业版不限量的号没有可加的数，合计里不算，另外注明
   const creditSum = pool.total > 0 ? `${pool.remain} / ${pool.total}` : pool.remain
 
@@ -117,8 +127,8 @@ export function WorkBuddyAccounts({ data, fetchedAt, workBuddyOnly }: {
   return (
     <>
       {!workBuddyOnly && <h2 className="font-semibold">WorkBuddy 状态与积分</h2>}
-      {/* 宽屏一行放下：状态卡均分，积分合计、粘性会话按内容定宽（积分合计数字长，均分会折行） */}
-      <div className={`grid grid-cols-2 gap-3 sm:grid-cols-4 ${tiles.length > 5 ? 'xl:grid-cols-[repeat(6,minmax(0,1fr))_auto_auto]' : 'xl:grid-cols-[repeat(5,minmax(0,1fr))_auto_auto]'}`}>
+      {/* 宽屏一行放下：状态卡均分（栏数随「因代理暂停」「已到用量上限」等可选栏变化），积分合计、粘性会话按内容定宽（积分合计数字长，均分会折行） */}
+      <div className={`grid grid-cols-2 gap-3 sm:grid-cols-4 ${tileGrid[tiles.length] ?? tileGrid[7]}`}>
         <ToggleButtonGroup
           aria-label="按状态筛选"
           isDetached

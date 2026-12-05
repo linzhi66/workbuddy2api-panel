@@ -335,6 +335,7 @@ func (p *Pool) RecordTokenUsage(uid string, delta TokenUsageDelta) {
 	}
 	if tokens := deltaTokens(delta); tokens > 0 {
 		e.tpm.add(p.tpmLimit(e), tokens, now)
+		e.addDayTokens(tokens, now)
 	}
 	if delta.HasLatencyMs && delta.LatencyMs >= 0 {
 		usage.LastLatencyMs = delta.LatencyMs
@@ -485,34 +486,37 @@ func (p *Pool) HasAccounts() bool {
 // 面板概况需要分开计数，用 CountsDetailedWithPaused。被代理池拦着的号（等代理、代理不通）算进 cooling：
 // 和冷却一样是暂时不能用。
 func (p *Pool) CountsDetailed() (total, healthy, cooling, disabled, inFlightFull int) {
-	t, h, c, d, pz, b, f := p.countsDetailedForRealm("")
-	return t, h, c + b, d + pz, f
+	t, h, c, d, pz, b, q, f := p.countsDetailedForRealm("")
+	return t, h, c + b + q, d + pz, f
 }
 
 // CountsDetailedWithPaused 同 CountsDetailed，但 paused 与 disabled 分开返回，被代理池拦着的号也单独
-// 返回（proxyBlocked，不算进 cooling）。
+// 返回（proxyBlocked，不算进 cooling），用量上限已满的号单独返回（quota，也不算进 cooling）。
 //
 // 面板概况要回答「禁用几个、暂停几个」——暂停只关选号、照常签到保活，与禁用混成
-// 一个数字会让人误判池子的真实状况（issue #125）；被代理拦着的号要换代理才好，和等着解冻的冷却也分开。
-func (p *Pool) CountsDetailedWithPaused() (total, healthy, cooling, disabled, paused, proxyBlocked, inFlightFull int) {
+// 一个数字会让人误判池子的真实状况（issue #125）；被代理拦着的号要换代理才好，和等着解冻的冷却也分开；
+// 用量满了要调高上限或等次日 00:00，和冷却的处置方式不同，同样分开（运维一眼看出该改哪）。
+func (p *Pool) CountsDetailedWithPaused() (total, healthy, cooling, disabled, paused, proxyBlocked, quota, inFlightFull int) {
 	return p.countsDetailedForRealm("")
 }
 
 // CountsDetailedForRealm 同 CountsDetailed，但仅统计 Realm()==realm 的账号；
 // realm=="" 不加谓词（= CountsDetailed）。供 /status 按域分组透出。
 func (p *Pool) CountsDetailedForRealm(realm string) (total, healthy, cooling, disabled, inFlightFull int) {
-	t, h, c, d, pz, b, f := p.countsDetailedForRealm(realm)
-	return t, h, c + b, d + pz, f
+	t, h, c, d, pz, b, q, f := p.countsDetailedForRealm(realm)
+	return t, h, c + b + q, d + pz, f
 }
 
 // countsDetailedForRealm 是两函数共用的遍历实现；realm=="" 不加谓词。
-// countsDetailedForRealm 是共用遍历实现；realm=="" 不加谓词。
 //
 // paused 单独返回、不并进 disabled：调用方按自己的口径决定合不合并。
 // /status 要的是「还能不能用」（暂停与禁用同样不可选，合并）；面板概况要的是
 // 「禁用几个、暂停几个」（分开，issue #125）。两种口径都合理，所以把选择权
 // 留在调用方，而不是让一个共享函数替所有人做决定。被代理池拦着的号（proxyBlocked）同理单独返回。
-func (p *Pool) countsDetailedForRealm(realm string) (total, healthy, cooling, disabled, paused, proxyBlocked, inFlightFull int) {
+// quota（用量上限已到）也单独返回，合并口径下算进 cooling（都是「暂时不能用」）。
+// quota 排在 cooling 之前：两者可能并存时，优先告诉运维「这个号是用量用满的」，因为它的
+// 处置是调上限或等次日，而不是解冻。
+func (p *Pool) countsDetailedForRealm(realm string) (total, healthy, cooling, disabled, paused, proxyBlocked, quota, inFlightFull int) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	now := time.Now()
@@ -530,6 +534,8 @@ func (p *Pool) countsDetailedForRealm(realm string) (total, healthy, cooling, di
 			paused++
 		case e.proxyBlocked != "":
 			proxyBlocked++
+		case e.quotaExhausted(now):
+			quota++
 		case !e.healthy(now):
 			cooling++
 		default:
@@ -539,7 +545,7 @@ func (p *Pool) countsDetailedForRealm(realm string) (total, healthy, cooling, di
 			}
 		}
 	}
-	return total, healthy, cooling, disabled, paused, proxyBlocked, inFlightFull
+	return total, healthy, cooling, disabled, paused, proxyBlocked, quota, inFlightFull
 }
 
 // ServableNow 报告池当前是否可服务：存在至少一个 healthy 且未占满在途名额的账号。
@@ -567,7 +573,7 @@ func (p *Pool) ServableForRealm(realm string) bool {
 		// 存在性语义：账号级 healthy，或处于模型级豁免形态（6004 单模型软冷却——
 		// 对触发模型不可用，对其他模型仍可选）。探活无请求模型上下文，取"存在可服务
 		// 模型"与 chat 实际可达性等价（issue #31 探活侧补齐）。
-		if e.healthy(now) || e.modelExempt() {
+		if e.healthy(now) || e.modelExempt(now) {
 			return true
 		}
 	}
@@ -629,6 +635,11 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		InFlight:                 int(e.inFlight.Load()),
 		BreakerFails:             e.fails,
 		BreakerUntil:             e.breakerUntil,
+		// 用量上限：上限按百万 token 对外（面板输入单位），用量按原始 token 数。
+		DailyLimit:     float64(e.dailyLimit) / 1e6,
+		TotalLimit:     float64(e.totalLimit) / 1e6,
+		DailyUsed:      e.dayTokensOn(now),
+		QuotaExhausted: e.quotaExhausted(now),
 	}
 	// reason 仅在冷却/禁用中透出（issue #171）：软冷却按 until 到期恢复，
 	// 但 until/coolKind/reason 字段按设计不主动清理（NoteSuccess 注释：

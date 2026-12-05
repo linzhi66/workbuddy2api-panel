@@ -43,6 +43,10 @@ export function HealthChip({ health, now }: { health: Health; now: number }) {
   )
   // 被代理拦着（等代理、代理不通…）：不接请求，换了代理或代理恢复才好
   const proxy = health.proxy && <Chip size="sm" variant="soft" color="warning">{health.proxy}</Chip>
+  if (health.state === 'quota') {
+    // 用量满：不是冷却，调高上限或等次日 00:00 才恢复，所以单独一个标签（不该给「解冻」）
+    return <Chip size="sm" variant="soft" color="default">已到用量上限</Chip>
+  }
   if (health.state === 'paused' || health.state === 'blocked') {
     // 暂停选号、被代理拦着的号也可能同时在冷却，都标出来（不然只看到「解冻」按钮不知道为什么）
     return (
@@ -176,5 +180,28 @@ export function UsageChips({ a }: { a: Account }) {
       <Chip size="sm" variant="soft" color="warning">{formatLatency(tu.last_latency_ms)}</Chip>
       <Chip size="sm" variant="soft" color="success">{formatRate(tu.last_tokens_per_second)}</Chip>
     </div>
+  )
+}
+
+/** 用量上限进度：「今日用 x / 上限 y（余 z%）」；两条上限都没设时返回 null */
+export function QuotaLine({ a }: { a: Account }) {
+  const daily = a.daily_limit ?? 0
+  const total = a.total_limit ?? 0
+  if (!daily && !total) return null
+  const used = a.daily_used ?? 0
+  const parts: string[] = []
+  if (daily) {
+    const pct = Math.min(100, Math.round((used / (daily * 1e6)) * 100))
+    parts.push(`今日 ${formatTokenCount(used)} / ${fmtTok(daily * 1e6)}（${pct}%）`)
+  }
+  if (total) {
+    const lifetime = a.token_usage?.total_tokens ?? 0
+    const pct = Math.min(100, Math.round((lifetime / (total * 1e6)) * 100))
+    parts.push(`累计 ${formatTokenCount(lifetime)} / ${fmtTok(total * 1e6)}（${pct}%）`)
+  }
+  return (
+    <Hint tip={a.quota_exhausted ? '已到用量上限，暂不参与选号；每天上限次日北京时间 00:00 重置，总量上限需调高或设 0' : '用量上限（0 = 不限）；每天上限按北京时间 00:00 重置'}>
+      <span className={`truncate text-xs ${a.quota_exhausted ? 'text-warning' : 'text-muted'}`}>{parts.join(' · ')}</span>
+    </Hint>
   )
 }

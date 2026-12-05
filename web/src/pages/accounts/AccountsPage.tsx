@@ -68,6 +68,7 @@ function AccountPool({ data, platforms, groups, fetchedAt }: { data: Overview; p
     healthy: health.filter((s) => s === 'ok').length, cooling: health.filter((s) => s === 'cooling').length,
     disabled: health.filter((s) => s === 'disabled').length, paused: health.filter((s) => s === 'paused').length,
     proxy_blocked: health.filter((s) => s === 'blocked').length,
+    quota_exhausted: health.filter((s) => s === 'quota').length,
   }
   const providerIDs = new Set(shown.providers.map((a) => a.account_id))
   // 未按名称或分组筛号时保留已移除账号的历史用量。

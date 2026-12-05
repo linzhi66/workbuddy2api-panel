@@ -8,7 +8,7 @@ import { accountName, activeRateLimits, type Health } from '../../lib/accounts'
 import { ago } from '../../lib/format'
 import type { Account, ProxyAccount } from '../../lib/types'
 import { AccountButtons } from './AccountButtons'
-import { AccountName, CreditsCell, GroupLine, HealthChip, LivenessLine, ProxyLine, RateLimitList, UsageChips } from './AccountCells'
+import { AccountName, CreditsCell, GroupLine, HealthChip, LivenessLine, ProxyLine, QuotaLine, RateLimitList, UsageChips } from './AccountCells'
 import { AccountCardLayout } from './AccountCardLayout'
 import type { AccountAction } from './useAccountActions'
 
@@ -17,6 +17,7 @@ const RING: Record<Health['state'], string> = {
   cooling: 'ring-1 ring-warning/40',
   paused: 'ring-1 ring-border',
   blocked: 'ring-1 ring-warning/40',
+  quota: 'ring-1 ring-border',
   disabled: 'ring-1 ring-danger/40',
 }
 
@@ -64,6 +65,7 @@ export function AccountCard({ a, health, proxy, now, poolMax, selected, onSelect
       </div>
 
       <UsageChips a={a} />
+      <QuotaLine a={a} />
       <GroupLine a={a} />
       <ProxyLine v={proxy} />
       <LivenessLine a={a} now={now} />

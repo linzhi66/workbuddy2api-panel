@@ -301,7 +301,7 @@ func TestModelRateLimitAuditDoesNotAffectRouting(t *testing.T) {
 	if e.modelCooled(time.Now(), "glm-5.3") {
 		t.Fatal("AuditOnly 台账不得参与 modelCooled")
 	}
-	if e.modelExempt() {
+	if e.modelExempt(time.Now()) {
 		t.Fatal("仅 AuditOnly 台账不得让账号进入模型豁免形态")
 	}
 
@@ -341,7 +341,7 @@ func TestModelRateLimitAuditPersists(t *testing.T) {
 	if !ok || !mc.AuditOnly {
 		t.Fatalf("audit entry not restored: %+v ok=%v", mc, ok)
 	}
-	if p2.byUID["u1"].modelExempt() {
+	if p2.byUID["u1"].modelExempt(time.Now()) {
 		t.Fatal("restored AuditOnly entry must not create model exemption")
 	}
 }

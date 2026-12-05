@@ -34,7 +34,7 @@ func TestSetProxyBlocked(t *testing.T) {
 	if _, healthy, cooling, _, _ := p.CountsDetailed(); healthy != 1 || cooling != 1 {
 		t.Fatalf("/status 口径被拦的号算进冷却: healthy=%d cooling=%d", healthy, cooling)
 	}
-	if _, healthy, cooling, _, _, blocked, _ := p.CountsDetailedWithPaused(); healthy != 1 || cooling != 0 || blocked != 1 {
+	if _, healthy, cooling, _, _, blocked, _, _ := p.CountsDetailedWithPaused(); healthy != 1 || cooling != 0 || blocked != 1 {
 		t.Fatalf("面板口径被拦的号单独计: healthy=%d cooling=%d blocked=%d", healthy, cooling, blocked)
 	}
 

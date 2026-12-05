@@ -92,6 +92,9 @@ func (p *Pool) LivenessDue(now time.Time) []string {
 		if e.excluded() {
 			continue
 		}
+		if e.quotaExhausted(now) {
+			continue // 用量满的号不测活：测一次就白烧一份 token，且它此刻本来就不接请求
+		}
 		soft := now.Before(e.until) && e.coolKind == CoolSoft
 		if soft || now.Before(e.breakerUntil) || now.Before(e.degradeUntil) {
 			out = append(out, uid)

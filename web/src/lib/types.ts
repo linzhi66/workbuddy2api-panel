@@ -89,6 +89,14 @@ export interface Account {
    * 不跑定时任务；没拦时没有。分类见 accounts.ts 的 blockedLabel
    */
   proxy_blocked?: string
+  /** 每天用量上限（百万 token，0 / 缺省 = 不限）；按北京时间 00:00 重置 */
+  daily_limit?: number
+  /** 总用量上限（百万 token，0 / 缺省 = 不限）；按这个账号的累计 token 计 */
+  total_limit?: number
+  /** 今天（北京时间）已用的 token 数 */
+  daily_used?: number
+  /** 已达每天或总用量上限，此刻不参与选号；次日 00:00 或调高上限后恢复 */
+  quota_exhausted?: boolean
 }
 
 /** Trae、Qoder 账号的面板视图，不包含凭证。 */
@@ -232,6 +240,8 @@ export interface Overview {
   paused: number
   /** 被代理池拦着的号（不含已禁用、暂停选号的；不算进 cooling） */
   proxy_blocked?: number
+  /** 已达用量上限的号（不含已禁用、暂停选号、被代理拦着的；不算进 cooling） */
+  quota_exhausted?: number
   in_flight_full: number
   accounts: Account[] | null
   /** 模型锁池：有未过期模型级限流的「域 + 模型」，已按 locked → starved → partial 排好序；无锁时为 null */

@@ -112,7 +112,7 @@ func TestRPMBusySelection(t *testing.T) {
 	if p.RPMBusy(map[string]bool{"u1": true}, "m", "") {
 		t.Fatal("RPM 满的号试过了，剩下的只是在途满，不算 RPM 原因")
 	}
-	if _, _, _, _, _, _, full := p.CountsDetailedWithPaused(); full != 2 {
+	if _, _, _, _, _, _, _, full := p.CountsDetailedWithPaused(); full != 2 {
 		t.Fatalf("满载计数应含 RPM 到上限的号，实际 %d", full)
 	}
 	// u1 最早那条滑出窗口：又能接。
